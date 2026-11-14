@@ -20,7 +20,7 @@ if sys.platform == "win32" and isinstance(sys.stdout, io.TextIOWrapper):
 # Configuration - Ensure OPENROUTER_API_KEY is set in your environment variables
 load_dotenv()
 API_KEY = os.getenv("OPENROUTER_API_KEY")
-MODEL = "google/gemini-3.1-flash-lite"
+MODEL = "google/gemini-3.8-flash"
 TARGET_DIR = "downloaded_content"
 MAX_FRAMES = 20
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +28,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 COOKIE_PATH = os.getenv("INSTAGRAM_COOKIES_PATH") or os.path.join(SCRIPT_DIR, "instagram_cookies.txt")
 COOKIES_MISSING_EXIT_CODE = 3
 USE_COOKIES = True  # set to False by --no-cookie
+VIDEO_PROCESSING = None  # "agentic" (set by --agentic) or None = Gemini default (static, ~1 fps)
 
 def is_facebook_url(url):
     return bool(re.search(r"(facebook\.com|fb\.watch)", url))
@@ -314,9 +315,14 @@ def analyze_content(content_type, file_paths):
     # Build payload dynamically based on assumption type
     if content_type == "video":
         base64_video = encode_file_to_base64(file_paths[0], "video/mp4")
+        video_part: dict[str, Any] = {"url": base64_video}
+        if VIDEO_PROCESSING:
+            # Gemini-only field: the model navigates the timeline instead of sampling at a fixed fps.
+            # Other providers ignore it. Navigation steps come back as encrypted reasoning_details (unused).
+            video_part["processing"] = VIDEO_PROCESSING
         message_content.append({
             "type": "video_url",
-            "video_url": {"url": base64_video}
+            "video_url": video_part
         })
     elif content_type == "carousel":
         for path in file_paths:
@@ -356,14 +362,22 @@ def main():
         i = args.index("--out")
         out_dir = args[i + 1]
         del args[i:i + 2]
-    global USE_COOKIES
+    global USE_COOKIES, VIDEO_PROCESSING, MODEL
     USE_COOKIES = "--no-cookie" not in args
-    args = [a for a in args if a not in ("--local", "--no-cookie")]
+    if "--agentic" in args:
+        VIDEO_PROCESSING = "agentic"
+    if "--model" in args:
+        i = args.index("--model")
+        MODEL = args[i + 1]
+        del args[i:i + 2]
+    args = [a for a in args if a not in ("--local", "--no-cookie", "--agentic")]
 
     if not args:
-        print("Usage: python analyze_reel.py <REEL_URL> [--local [--out DIR]] [--no-cookie]")
+        print("Usage: python analyze_reel.py <REEL_URL> [--local [--out DIR]] [--no-cookie] [--agentic] [--model ID]")
         print("  --local      download and extract frames/caption/transcript only, no OpenRouter call")
         print("  --no-cookie  skip the instagram_cookies.txt check and download anonymously (no cookies used)")
+        print("  --agentic    Gemini agentic video understanding (processing=agentic): the model navigates the video")
+        print("  --model ID   OpenRouter model id (default google/gemini-3.8-flash); agentic needs a Gemini model that supports it (3.8 Flash does)")
         sys.exit(1)
 
     url = args[0]

@@ -54,6 +54,7 @@ When the user pastes the cookies:
     python3 python/analyze_reel/analyze_reel.py "<REEL_URL>"
     ```
     If it exits with `COOKIES_MISSING`, follow the cookies procedure above.
+    Add `--agentic` when the user asks for "agentic video understanding" / agentic mode (Gemini navigates the video timeline; suited to long videos or questions on specific moments). Optionally add `--model <openrouter-model-id>` to choose a Gemini model that supports it. Videos only; not used in local mode.
 3.  **Output**: Return the output from the "ANALYSIS RESULT" section to the user exactly as it appears.
 
 ## Local mode
