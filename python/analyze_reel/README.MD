@@ -4,7 +4,8 @@ A simple stupid script and agentic skill that downloads and resumes instagram po
 ## Requirements
 python >=3.11
 
-- instaloader
+- yt-dlp (primary downloader)
+- instaloader (Instagram fallback)
 - ffmpeg
 - requests
 
@@ -39,9 +40,9 @@ If `faster-whisper` is installed (`pip install faster-whisper`) the audio is als
 | `--local` | download and prepare the content only, no OpenRouter call |
 | `--out <dir>` | output directory for `--local` (default `local_content`) |
 | `--no-cookie` | skip the `instagram_cookies.txt` check and download anonymously |
-| `--agentic` | send `processing: "agentic"` with the video (Gemini agentic video understanding): the model navigates the timeline instead of sampling ~1 fps. Opt-in, remote mode only, videos only. Other providers ignore it |
-| `--model <id>` | OpenRouter model id (default `google/gemini-3.8-flash`). For `--agentic` pick a Gemini model that supports it (check OpenRouter's Models page); an unsupported model may error or ignore it |
 
-Agentic mode is a Google preview feature and suits long videos or questions about specific moments; for short reels the default static mode is usually faster. The video is sent as a base64 data URL, which works on both AI Studio and Vertex AI.
+Remote mode always uses Gemini agentic video understanding (`processing: "agentic"`): the model navigates the video timeline instead of sampling ~1 fps. The video is sent as a base64 data URL, which works on both AI Studio and Vertex AI.
+
+Downloads use `yt-dlp` first; if it fails on an Instagram URL, `instaloader` is used as a fallback (Facebook has no fallback).
 
 Exit code `3` (`COOKIES_MISSING`) means the Instagram cookie file was not found.

@@ -1,11 +1,11 @@
 ---
 name: analyze-reel
-description: Analyze Instagram (or Facebook) Reels on any topic, technical or not, to extract the main topic, key points, and the tools/resources mentioned. Use when a user provides a Reel URL and wants a summary or analysis of its content. Supports two modes - remote analysis via OpenRouter/Gemini, or downloading the reel locally so Claude analyzes the frames, caption and transcript itself. Instagram URLs require an `instagram_cookies.txt` file; if it is missing the skill asks the user to provide the cookies.
+description: Analyze Instagram (or Facebook) Reels on any topic, technical or not, to extract the main topic, key points, and the tools/resources mentioned. Use when a user provides a Reel URL and wants a summary or analysis of its content. Supports two modes - remote analysis via OpenRouter/Gemini (agentic video understanding), or downloading the reel locally so Claude analyzes the frames, caption and transcript itself. Instagram URLs require an `instagram_cookies.txt` file; if it is missing the skill asks the user to provide the cookies.
 ---
 
 # Analyze Reel
 
-This skill allows for the analysis of Instagram/Facebook Reels (technical or not: tech, cooking, fitness, education, business, lifestyle, news...) using a specialized Python script.
+This skill allows for the analysis of Instagram/Facebook Reels (technical or not: tech, cooking, fitness, education, business, lifestyle, news...) using a specialized Python script. Content is downloaded with `yt-dlp` (primary); for Instagram, `instaloader` is the fallback when yt-dlp fails.
 
 ## Prerequisite: Instagram cookies
 
@@ -54,7 +54,7 @@ When the user pastes the cookies:
     python3 python/analyze_reel/analyze_reel.py "<REEL_URL>"
     ```
     If it exits with `COOKIES_MISSING`, follow the cookies procedure above.
-    Add `--agentic` when the user asks for "agentic video understanding" / agentic mode (Gemini navigates the video timeline; suited to long videos or questions on specific moments). Optionally add `--model <openrouter-model-id>` to choose a Gemini model that supports it. Videos only; not used in local mode.
+    Remote mode always uses Gemini agentic video understanding (the model navigates the video timeline). No extra flags are needed.
 3.  **Output**: Return the output from the "ANALYSIS RESULT" section to the user exactly as it appears.
 
 ## Local mode

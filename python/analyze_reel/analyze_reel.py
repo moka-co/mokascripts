@@ -5,7 +5,6 @@ import base64
 import json
 import subprocess
 import requests
-import instaloader
 import re
 import shutil
 import glob
@@ -28,7 +27,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 COOKIE_PATH = os.getenv("INSTAGRAM_COOKIES_PATH") or os.path.join(SCRIPT_DIR, "instagram_cookies.txt")
 COOKIES_MISSING_EXIT_CODE = 3
 USE_COOKIES = True  # set to False by --no-cookie
-VIDEO_PROCESSING = None  # "agentic" (set by --agentic) or None = Gemini default (static, ~1 fps)
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 
 def is_facebook_url(url):
     return bool(re.search(r"(facebook\.com|fb\.watch)", url))
@@ -67,61 +66,47 @@ def compress_image(input_path, output_path, quality=60):
     img.save(output_path, "JPEG", quality=quality, optimize=True)
     print(f"[+] Compressed image: {input_path}")
 
-def download_facebook_content(url, target_dir=TARGET_DIR, cookies=None):
-    """Downloads Facebook content using yt-dlp and returns a tuple: (content_type, [list_of_filepaths])"""
-    if os.path.exists(target_dir):
-        shutil.rmtree(target_dir)
-    os.makedirs(target_dir, exist_ok=True)
+def download_ytdlp(url, target_dir, cookies=None):
+    """Primary downloader (Instagram and Facebook). Returns (content_type, [files]) or None on failure."""
+    print(f"[*] Downloading with yt-dlp: {url}\n")
+    cmd = [
+        "yt-dlp",
+        *(["--cookies", cookies] if cookies else []),
+        "-f", "b/bestvideo+bestaudio/best",
+        "--merge-output-format", "mp4",
+        "--write-description",
+        "-o", os.path.join(target_dir, "%(id)s.%(ext)s"),
+        url
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        print(f"[!] yt-dlp failed: {(result.stderr or result.stdout).strip()}")
+        return None
 
-    output_template = os.path.join(target_dir, "%(id)s.%(ext)s")
-    print(f"[*] Fetching Facebook content from: {url}\n")
-    try:
-        cmd = [
-            "yt-dlp",
-            "--no-playlist",
-            *(["--cookies", cookies] if cookies else []),
-            "-f", "b/bestvideo+bestaudio/best",
-            "--merge-output-format", "mp4",
-            "--write-description",
-            "-o", output_template,
-            url
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            print(f"[-] yt-dlp failed: {result.stderr or result.stdout}")
-            sys.exit(1)
+    description = glob.glob(os.path.join(target_dir, "*.description"))
+    if description:
+        shutil.move(description[0], os.path.join(target_dir, "caption.txt"))
 
-        description = glob.glob(os.path.join(target_dir, "*.description"))
-        if description:
-            shutil.move(description[0], os.path.join(target_dir, "caption.txt"))
-
-        videos = glob.glob(os.path.join(target_dir, "*.mp4"))
-        if not videos:
-            videos = [f for f in glob.glob(os.path.join(target_dir, "*.*"))
-                      if not f.endswith(".txt")]
-        if videos:
-            print("[+] Facebook video/reel detected.")
-            return "video", [videos[0]]
-        else:
-            print("[-] Error: No video files found after download.")
-            sys.exit(1)
-    except Exception as e:
-        print(f"[-] Facebook download failed: {e}")
-        sys.exit(1)
+    videos = sorted(glob.glob(os.path.join(target_dir, "*.mp4")))
+    if videos:
+        print("[+] Video/reel detected.")
+        return "video", [videos[0]]
+    images = sorted(f for f in glob.glob(os.path.join(target_dir, "*.*")) if f.lower().endswith(IMAGE_EXTS))
+    if images:
+        print(f"[+] Image post detected. Found {len(images)} image(s).")
+        return "carousel", images
+    print("[!] yt-dlp downloaded no media.")
+    return None
 
 
-def download_instagram_content(url, target_dir=TARGET_DIR):
-    """Downloads content and returns a tuple: (content_type, [list_of_filepaths])"""
+def download_instaloader(url, target_dir, cookies=None):
+    """Fallback downloader (Instagram only). Returns (content_type, [files]) or None on failure."""
     match = re.search(r"/(?:p|reel|reels)/([A-Za-z0-9_-]+)", url)
     if not match:
-        print("[-] Error: Could not parse Instagram Shortcode from URL.")
-        sys.exit(1)
-        
-    shortcode = match.group(1)
-    
-    # Clean up any old download directory to avoid mixing files
-    if os.path.exists(target_dir):
-        shutil.rmtree(target_dir)
+        print("[-] Could not parse Instagram shortcode from URL.")
+        return None
+
+    import instaloader
 
     L = instaloader.Instaloader(
         download_pictures=True,       # Needed for text carousels
@@ -131,52 +116,59 @@ def download_instagram_content(url, target_dir=TARGET_DIR):
         download_comments=False,
         save_metadata=False
     )
-    
-    # Optional: Load your session cookies if Instagram blocks anonymous requests
-    cookie_path = COOKIE_PATH if USE_COOKIES else None
-    if cookie_path and os.path.exists(cookie_path):
+    if cookies:
         try:
-            # Replace with your actual username or a dummy string depending on cookie type
-            #L.load_session_from_file("instagram_session", filename=cookie_path)
-            cj = http.cookiejar.MozillaCookieJar(cookie_path)
+            cj = http.cookiejar.MozillaCookieJar(cookies)
             cj.load(ignore_discard=True, ignore_expires=True)
             L.context._session.cookies.update(cj)
-
         except Exception as e:
             print(f"[!] Cookie warning: {e}. Attempting without session...")
 
-    print(f"[*] Fetching metadata for shortcode: {shortcode}\n")
+    print(f"[*] Downloading with instaloader: {match.group(1)}\n")
     try:
-        post = instaloader.Post.from_shortcode(L.context, shortcode)
+        post = instaloader.Post.from_shortcode(L.context, match.group(1))
         L.download_post(post, target=target_dir)
-        if post.caption:
-            with open(os.path.join(target_dir, "caption.txt"), "w", encoding="utf-8") as f:
-                f.write(post.caption)
-        
-        # Check if it's a carousel (Sidecar) or a single video
-        if post.typename == 'GraphSidecar':
-            # Collect all downloaded JPEG images for the text carousel
-            images = sorted(glob.glob(os.path.join(target_dir, "*.jpg")))
-            print(f"[+] Text Carousel detected. Found {len(images)} slides.")
-            return "carousel", images
-        else:
-            # Collect the single downloaded MP4
-            videos = glob.glob(os.path.join(target_dir, "*.mp4"))
-            if videos:
-                print("[+] Single video/reel detected.")
-                return "video", [videos[0]]
-            else:
-                # Fallback if a post is just a single static image
-                images = glob.glob(os.path.join(target_dir, "*.jpg"))
-                print("[+] Single image detected.")
-                return "carousel", [images[0]]
-                
     except Exception as e:
-        print(f"[!] Instaloader failed: {e}")
-        print("[*] Falling back to yt-dlp...")
-        return download_facebook_content(
-            url, target_dir, cookies=cookie_path if cookie_path and os.path.exists(cookie_path) else None
-        )
+        print(f"[-] Instaloader failed: {e}")
+        return None
+
+    if post.caption:
+        with open(os.path.join(target_dir, "caption.txt"), "w", encoding="utf-8") as f:
+            f.write(post.caption)
+
+    if post.typename != "GraphSidecar":
+        videos = glob.glob(os.path.join(target_dir, "*.mp4"))
+        if videos:
+            print("[+] Video/reel detected.")
+            return "video", [videos[0]]
+    images = sorted(glob.glob(os.path.join(target_dir, "*.jpg")))
+    if images:
+        print(f"[+] Image post detected. Found {len(images)} image(s).")
+        return "carousel", images
+    print("[-] Instaloader downloaded no media.")
+    return None
+
+
+def download_content(url, target_dir=TARGET_DIR):
+    """Downloads the post with yt-dlp, falling back to instaloader for Instagram. Returns (content_type, [files])."""
+    if os.path.exists(target_dir):
+        shutil.rmtree(target_dir)
+    os.makedirs(target_dir, exist_ok=True)
+
+    cookies = COOKIE_PATH if USE_COOKIES and not is_facebook_url(url) and os.path.isfile(COOKIE_PATH) else None
+    result = download_ytdlp(url, target_dir, cookies)
+    if result:
+        return result
+
+    if not is_facebook_url(url):
+        print("[*] Falling back to instaloader...")
+        shutil.rmtree(target_dir, ignore_errors=True)
+        result = download_instaloader(url, target_dir, cookies)
+        if result:
+            return result
+
+    print("[-] Download failed.")
+    sys.exit(1)
 
 def encode_file_to_base64(path, mime_type):
     """Converts a local file (image or video) to a base64 Data URL."""
@@ -187,12 +179,6 @@ def encode_file_to_base64(path, mime_type):
     except FileNotFoundError:
         print(f"[-] Error: File not found at {path}")
         sys.exit(1)
-
-def download_content(url, target_dir=TARGET_DIR):
-    """Dispatches to the right downloader based on the URL host."""
-    if is_facebook_url(url):
-        return download_facebook_content(url, target_dir)
-    return download_instagram_content(url, target_dir)
 
 def get_video_duration(path):
     """Returns the video duration in seconds using ffprobe (0 if unknown)."""
@@ -315,14 +301,10 @@ def analyze_content(content_type, file_paths):
     # Build payload dynamically based on assumption type
     if content_type == "video":
         base64_video = encode_file_to_base64(file_paths[0], "video/mp4")
-        video_part: dict[str, Any] = {"url": base64_video}
-        if VIDEO_PROCESSING:
-            # Gemini-only field: the model navigates the timeline instead of sampling at a fixed fps.
-            # Other providers ignore it. Navigation steps come back as encrypted reasoning_details (unused).
-            video_part["processing"] = VIDEO_PROCESSING
+        # Gemini agentic video understanding: the model navigates the timeline instead of sampling at a fixed fps.
         message_content.append({
             "type": "video_url",
-            "video_url": video_part
+            "video_url": {"url": base64_video, "processing": "agentic"}
         })
     elif content_type == "carousel":
         for path in file_paths:
@@ -362,22 +344,14 @@ def main():
         i = args.index("--out")
         out_dir = args[i + 1]
         del args[i:i + 2]
-    global USE_COOKIES, VIDEO_PROCESSING, MODEL
+    global USE_COOKIES
     USE_COOKIES = "--no-cookie" not in args
-    if "--agentic" in args:
-        VIDEO_PROCESSING = "agentic"
-    if "--model" in args:
-        i = args.index("--model")
-        MODEL = args[i + 1]
-        del args[i:i + 2]
-    args = [a for a in args if a not in ("--local", "--no-cookie", "--agentic")]
+    args = [a for a in args if a not in ("--local", "--no-cookie")]
 
     if not args:
-        print("Usage: python analyze_reel.py <REEL_URL> [--local [--out DIR]] [--no-cookie] [--agentic] [--model ID]")
+        print("Usage: python analyze_reel.py <REEL_URL> [--local [--out DIR]] [--no-cookie]")
         print("  --local      download and extract frames/caption/transcript only, no OpenRouter call")
         print("  --no-cookie  skip the instagram_cookies.txt check and download anonymously (no cookies used)")
-        print("  --agentic    Gemini agentic video understanding (processing=agentic): the model navigates the video")
-        print("  --model ID   OpenRouter model id (default google/gemini-3.8-flash); agentic needs a Gemini model that supports it (3.8 Flash does)")
         sys.exit(1)
 
     url = args[0]
@@ -404,7 +378,7 @@ def main():
         elif content_type == "carousel":
             compressed_files = []
             for f in files:
-                out = f.replace(".jpg", "_compressed.jpg")
+                out = os.path.splitext(f)[0] + "_compressed.jpg"
                 compress_image(f, out, quality=65)
                 compressed_files.append(out)
             files = compressed_files
